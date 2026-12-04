@@ -1,5 +1,7 @@
 package com.testfabrik.webmate.javasdk.browsersession;
 
+import java.util.Objects;
+
 public class FactRequest {
     private FactType factType;
     private FactParams params;
@@ -27,6 +29,19 @@ public class FactRequest {
 
     public void setParams(FactParams params) {
         this.params = params;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        FactRequest that = (FactRequest) o;
+        return Objects.equals(factType, that.factType) && Objects.equals(params, that.params);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(factType, params);
     }
 
     @Override

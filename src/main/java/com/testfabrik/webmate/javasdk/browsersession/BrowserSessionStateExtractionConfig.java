@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.testfabrik.webmate.javasdk.commonutils.Dimension;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A Wrapper class for proper state extraction Configuration. The different parameters determine the behaviour during
@@ -143,27 +144,22 @@ public class BrowserSessionStateExtractionConfig {
 
         BrowserSessionStateExtractionConfig that = (BrowserSessionStateExtractionConfig) o;
 
-        if (extractionDelay != that.extractionDelay) return false;
-        if (extractionCooldown != that.extractionCooldown) return false;
-        if (maxAdditionWaitingTimeForStateExtraction != that.maxAdditionWaitingTimeForStateExtraction) return false;
-        if (extractDomStateData != that.extractDomStateData) return false;
-        if (stateId != null ? !stateId.equals(that.stateId) : that.stateId != null) return false;
-        if (optViewportDimension != null ? !optViewportDimension.equals(that.optViewportDimension) : that.optViewportDimension != null) return false;
-        if (screenShotConfig != null ? !screenShotConfig.equals(that.screenShotConfig) : that.screenShotConfig != null) return false;
-        return warmUpConfig != null ? warmUpConfig.equals(that.warmUpConfig) : that.warmUpConfig == null;
+        return Objects.equals(stateId, that.stateId)
+                && Objects.equals(extractionDelay, that.extractionDelay)
+                && Objects.equals(extractionCooldown, that.extractionCooldown)
+                && Objects.equals(optViewportDimension, that.optViewportDimension)
+                && Objects.equals(maxAdditionWaitingTimeForStateExtraction, that.maxAdditionWaitingTimeForStateExtraction)
+                && Objects.equals(extractDomStateData, that.extractDomStateData)
+                && Objects.equals(requestedFacts, that.requestedFacts)
+                && Objects.equals(screenShotConfig, that.screenShotConfig)
+                && Objects.equals(warmUpConfig, that.warmUpConfig);
     }
 
     @Override
     public int hashCode() {
-        Integer result = stateId != null ? stateId.hashCode() : 0;
-        result = 31 * result + extractionDelay;
-        result = 31 * result + extractionCooldown;
-        result = 31 * result + (optViewportDimension != null ? optViewportDimension.hashCode() : 0);
-        result = 31 * result + maxAdditionWaitingTimeForStateExtraction;
-        result = 31 * result + (extractDomStateData ? 1 : 0);
-        result = 31 * result + (screenShotConfig != null ? screenShotConfig.hashCode() : 0);
-        result = 31 * result + (warmUpConfig != null ? warmUpConfig.hashCode() : 0);
-        return result;
+        return Objects.hash(stateId, extractionDelay, extractionCooldown, optViewportDimension,
+                maxAdditionWaitingTimeForStateExtraction, extractDomStateData, requestedFacts, screenShotConfig,
+                warmUpConfig);
     }
 
     public void setExtractDomStateData(Boolean extractDomStateData) {
