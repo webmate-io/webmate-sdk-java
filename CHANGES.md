@@ -2,6 +2,7 @@
 ## [Unreleased]
 ### New Features
 - New overload `DeviceClient.installAppOnDevice(deviceId, appId, instrumented, waitForInstallation)` that can block until the device reports the app as installed (fails if the installation fails or does not finish within 10 minutes)
+- `BrowserSessionStateExtractionConfig` accepts an optional list of `requestedFacts` to trigger analysis plugins (fact agents).
 ### Fixes
 - Support platforms without an OS version, such as `LINUX`, when reading Selenium sessions and parsing platform values.
 
