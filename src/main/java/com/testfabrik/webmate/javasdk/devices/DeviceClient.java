@@ -16,7 +16,6 @@ import com.testfabrik.webmate.javasdk.packagemgmt.ImageType;
 import com.testfabrik.webmate.javasdk.packagemgmt.PackageId;
 import com.testfabrik.webmate.javasdk.packagemgmt.*;
 import com.testfabrik.webmate.javasdk.packagemgmt.Package;
-import com.testfabrik.webmate.javasdk.utils.JsonUtils;
 import org.apache.http.HttpResponse;
 import org.apache.http.NameValuePair;
 import org.apache.http.impl.client.HttpClientBuilder;
@@ -57,17 +56,11 @@ public class DeviceClient {
 
         private final static UriTemplate resetDevice = new UriTemplate("/device/devices/${deviceId}/reset");
 
-        private final static UriTemplate installAppOnDevice = new UriTemplate("/device/${deviceId}/appinstall/${packageId}");
-
         private final static UriTemplate imposePropertyRequirement = new UriTemplate("/device/devices/${deviceId}/requirements/propertyRequirement");
 
         private final static UriTemplate uploadImage = new UriTemplate("/projects/${projectId}/images");
 
         private final static UriTemplate uploadImageToDevice = new UriTemplate("/device/${deviceId}/image/${imageId}");
-
-        private final static UriTemplate setCameraSimulation = new UriTemplate("/device/devices/${deviceId}/capabilities");
-
-        private final static UriTemplate setBiometricsSimulation = new UriTemplate("/device/devices/${deviceId}/capabilities");
 
         public DeviceApiClient(WebmateAuthInfo authInfo, WebmateEnvironment environment) {
             super(authInfo, environment);
@@ -136,9 +129,14 @@ public class DeviceClient {
 
 
 
-        public DeviceDTO requestDeviceByRequirements(ProjectId projectId, DeviceRequest deviceRequest) {
+        public DeviceDTO requestDeviceByRequirements(ProjectId projectId, DeviceRequest deviceRequest, Boolean useDeployed) {
             ObjectMapper mapper = JacksonMapper.getInstance();
-            Optional<HttpResponse> optHttpResponse = sendPOST(requestDeviceByRequirementsForProject, ImmutableMap.of("projectId", projectId.toString()), mapper.valueToTree(deviceRequest)).getOptHttpResponse();
+            List<NameValuePair> queryParams = null;
+            if (useDeployed != null) {
+                queryParams = new ArrayList<>();
+                queryParams.add(new BasicNameValuePair("useDeployed", useDeployed.toString()));
+            }
+            Optional<HttpResponse> optHttpResponse = sendPOST(requestDeviceByRequirementsForProject, ImmutableMap.of("projectId", projectId.toString()), queryParams, mapper.valueToTree(deviceRequest)).getOptHttpResponse();
 
             if (!optHttpResponse.isPresent()) {
                 throw new WebmateApiClientException("Could not request device. Got no response");
@@ -148,7 +146,19 @@ public class DeviceClient {
         }
 
         public DeviceDTO getDevice(DeviceId deviceId) {
-            Optional<HttpResponse> optHttpResponse = sendGET(getDevice, ImmutableMap.of("deviceId", deviceId.toString())).getOptHttpResponse();
+            Optional<HttpResponse> optHttpResponse;
+            try {
+                optHttpResponse = sendGET(getDevice, ImmutableMap.of("deviceId", deviceId.toString())).getOptHttpResponse();
+            } catch (WebmateApiClientException e) {
+                if (e.getStatusCode() == 404) {
+                    throw new WebmateApiClientException(
+                            "Could not get device " + deviceId + ". Device could not be deployed, is not available in the project you specified or you lack permissions to access it. ",
+                            e.getStatusCode() != null ? e.getStatusCode() : 404,
+                            e
+                    );
+                }
+                throw e;
+            }
 
             if (!optHttpResponse.isPresent()) {
                 throw new WebmateApiClientException("Could not request device. Got no response");
@@ -173,16 +183,18 @@ public class DeviceClient {
             sendPOST(resetDevice, ImmutableMap.of("deviceId", deviceId.toString()));
         }
 
-        public void installAppOnDevice(DeviceId deviceId, PackageId appId, Boolean instrumented) {
-            sendPOST(installAppOnDevice, ImmutableMap.of("deviceId", deviceId.toString(), "packageId", appId.toString()), "wait=true&instrumented=" + instrumented.toString());
-        }
-
-        public void installAppOnDeviceNew(DeviceId deviceId, PackageId appId, String packageType) {
-            PackageInstallation packageInstallation = new PackageInstallation(UUID.randomUUID(), appId, packageType, PackageInstallationState.FINISHED);
+        private void sendPropertyRequirement(DeviceId deviceId, DevicePropertyName propertyName, Object value) {
             DeviceRequirements requirement = new DeviceRequirements(
-                    ImmutableMap.of(DevicePropertyName.InstalledPackages, packageInstallation.toJson())
+                    ImmutableMap.of(propertyName, value)
             );
             sendPOST(imposePropertyRequirement, ImmutableMap.of("deviceId", deviceId.toString()), requirement.toJson());
+        }
+
+        private UUID writeAppInstallRequirement(DeviceId deviceId, PackageId appId, String packageType) {
+            UUID installationId = UUID.randomUUID();
+            PackageInstallation packageInstallation = new PackageInstallation(installationId, appId, packageType, PackageInstallationState.FINISHED);
+            sendPropertyRequirement(deviceId, DevicePropertyName.InstalledPackages, packageInstallation.toJson());
+            return installationId;
         }
 
         public ImageId uploadImage(ProjectId projectId, byte[] image, String imageName, ImageType imageType) {
@@ -220,13 +232,13 @@ public class DeviceClient {
             simulateCameraNode.put("enabled", simulate);
             String selectedImageId = imageId == null ? null : imageId.toString();
             simulateCameraNode.put("selectedImage", selectedImageId);
-            Map<String, Object> params = ImmutableMap.of(CapabilityConstants.SIMULATE_CAMERA, simulateCameraNode, CapabilityConstants.MEDIA_SETTINGS, imagePool.toJson());
-            sendPOST(setCameraSimulation, ImmutableMap.of("deviceId", deviceId.toString()), JsonUtils.getJsonFromData(params));
+            sendPropertyRequirement(deviceId, DevicePropertyName.SimulateCamera, simulateCameraNode);
+            sendPropertyRequirement(deviceId, DevicePropertyName.MediaSettings, imagePool.toJson());
         }
 
         public void setBiometricsSimulation(DeviceId deviceId, boolean simulate, boolean accept) {
-            Map<String, Boolean> params = ImmutableMap.of(CapabilityConstants.SIMULATE_BIOMETRICS, simulate, CapabilityConstants.ACCEPT_BIOMETRICS, accept);
-            sendPOST(setBiometricsSimulation, ImmutableMap.of("deviceId", deviceId.toString()), JsonUtils.getJsonFromData(params));
+            sendPropertyRequirement(deviceId, DevicePropertyName.SimulateBiometrics, simulate);
+            sendPropertyRequirement(deviceId, DevicePropertyName.BiometricAuthentication, accept);
         }
 
         private DeviceDTO waitForProperties(DeviceId deviceId, Map<String, JsonNode> expectedProperties) {
@@ -260,6 +272,53 @@ public class DeviceClient {
             } else {
                 throw new WebmateApiClientException("Device was in unexpected state");
             }
+        }
+
+        public DeviceDTO waitForInstalledPackage(DeviceId deviceId, PackageId packageId, UUID installationId) throws InterruptedException {
+            return waitForInstalledPackage(deviceId, packageId, installationId, MAX_LONG_WAITING_TIME_MILLIS);
+        }
+
+        public DeviceDTO waitForInstalledPackage(DeviceId deviceId, PackageId packageId, UUID installationId, long maxWaitingTimeInMilliSeconds) throws InterruptedException {
+            long startTime = System.currentTimeMillis();
+            do {
+                DeviceDTO device = this.getDevice(deviceId);
+                String state = getInstallationState(device, installationId);
+                if (PackageInstallationState.FINISHED.getValue().equals(state)) {
+                    return device;
+                }
+                if (PackageInstallationState.FAILED.getValue().equals(state)) {
+                    throw new WebmateApiClientException("Installation of package " + packageId + " on device " + deviceId + " failed");
+                }
+                Thread.sleep(WAITING_POLLING_INTERVAL_MILLIS);
+            } while (System.currentTimeMillis() - startTime < maxWaitingTimeInMilliSeconds);
+            throw new WebmateApiClientException("Package " + packageId + " was not installed on device " + deviceId +
+                    " within " + maxWaitingTimeInMilliSeconds + " ms");
+        }
+
+        /**
+         * State of the installation with the given id reported by the device, or null if there is none. Matching on the
+         * installation id (rather than the package id) ensures that a previous installation of the same package is not
+         * mistaken for the one that has just been requested.
+         */
+        private static String getInstallationState(DeviceDTO device, UUID installationId) {
+            JsonNode installedPackages = device.getProperties() == null ? null :
+                    device.getProperties().get(DevicePropertyName.InstalledPackages.property);
+            if (installedPackages == null) {
+                return null;
+            }
+            List<JsonNode> installations = new ArrayList<>();
+            if (installedPackages.isArray()) {
+                installedPackages.forEach(installations::add);
+            } else {
+                installations.add(installedPackages);
+            }
+            String state = null;
+            for (JsonNode installation : installations) {
+                if (installationId.toString().equals(installation.path("installationId").asText())) {
+                    state = installation.path("state").asText();
+                }
+            }
+            return state;
         }
 
         public DeviceDTO waitForDeviceForAppInstallation(DeviceId deviceId) {
@@ -325,7 +384,19 @@ public class DeviceClient {
      * @param deviceRequest Contains the defined device properties.
      */
     public DeviceDTO requestDeviceByRequirements(ProjectId projectId, DeviceRequest deviceRequest) {
-        return this.apiClient.requestDeviceByRequirements(projectId, deviceRequest);
+        return this.apiClient.requestDeviceByRequirements(projectId, deviceRequest, null);
+    }
+
+    /**
+     * Request a device deployment by the specified device request.
+     *
+     * @param projectId Id of Project (as found in dashboard), for which devices should be retrieved.
+     * @param deviceRequest Contains the defined device properties.
+     * @param useDeployed If true, an already deployed device matching the requirements may be reused instead of
+     *                     deploying a new one. If null, the API default is used.
+     */
+    public DeviceDTO requestDeviceByRequirements(ProjectId projectId, DeviceRequest deviceRequest, Boolean useDeployed) {
+        return this.apiClient.requestDeviceByRequirements(projectId, deviceRequest, useDeployed);
     }
 
     /**
@@ -334,11 +405,22 @@ public class DeviceClient {
      * @param deviceRequest Contains the defined device properties.
      */
     public DeviceDTO requestDeviceByRequirements(DeviceRequest deviceRequest) {
+        return this.requestDeviceByRequirements(deviceRequest, null);
+    }
+
+    /**
+     * Request a device deployment by the specified device request in the currently active project.
+     *
+     * @param deviceRequest Contains the defined device properties.
+     * @param useDeployed If true, an already deployed device matching the requirements may be reused instead of
+     *                     deploying a new one. If null, the API default is used.
+     */
+    public DeviceDTO requestDeviceByRequirements(DeviceRequest deviceRequest, Boolean useDeployed) {
         Optional<ProjectId> projectId = this.session.getProjectId();
         if (!projectId.isPresent()) {
             throw new WebmateApiClientException("No project id associated with webmate session.");
         }
-        return this.requestDeviceByRequirements(projectId.get(), deviceRequest);
+        return this.requestDeviceByRequirements(projectId.get(), deviceRequest, useDeployed);
     }
 
     /**
@@ -467,62 +549,55 @@ public class DeviceClient {
     }
 
     /**
-     * Install the app wit the given Id on a device. If instrumented is set to true, the instrumented version will be
-     * used if available.
+     * Request the installation of the app with the given Id on a device. If instrumented is set to true, the
+     * instrumented version will be used if available.
+     *
+     * This call writes the corresponding device property requirement. It does not wait for the installation process to
+     * complete.
      *
      * @param deviceId DeviceId of device. Can be found in "Details" dialog of an item in webmate device overview.
      * @param appId Id of app to be installed. Can be found in App management of the webmate device overview.
      * @param instrumented If true, the instrumented version of the app will be installed, if available.
      */
     public void installAppOnDevice(DeviceId deviceId, PackageId appId, Boolean instrumented) throws InterruptedException {
-        Package p = session.packages.getPackage(appId);
-        PackageId id;
-        if (instrumented) {
-            id = p.getInstrumentedPackageId().get();
-            this.apiClient.installAppOnDeviceNew(deviceId, p.getInstrumentedPackageId().get(), p.getOrigPackageType());
-        } else {
-            id = p.getOrigPackageId();
-            this.apiClient.installAppOnDeviceNew(deviceId, p.getOrigPackageId(), p.getOrigPackageType());
-        }
-
-        ObjectMapper objectMapper = new ObjectMapper();
-        int retries = 0;
-        while (retries < 30 ) {
-            retries++;
-            DeviceDTO deviceDTO = this.apiClient.getDevice(deviceId);
-
-            JsonNode installedApps = deviceDTO.getProperties().get("package.installedPackages");
-            if (installedApps != null) {
-                List<PackageInstallation> installations = objectMapper.convertValue(
-                        installedApps,
-                        new TypeReference<List<PackageInstallation>>() {}
-                );
-                for (PackageInstallation installation : installations) {
-                    if (installation.getPackageId().toString().equals(id.toString())) {
-                        switch (installation.getState()) {
-                            case FAILED:
-                                System.err.println("Installation failed for package: " + appId);
-                            case REQUESTED:
-                                System.out.println("Installation still in progress for package: " + appId);
-                            case FINISHED:
-                                System.out.println("Installation finished for package: " + appId);
-                                return;
-                            default:
-                                System.out.println("Unknown state: " + installation.getState());
-                                break;
-                        }
-                    }
-                }
-            }
-
-            Thread.sleep(10000);
-        }
-
-        System.err.println("Timeout reached: Installation process could not complete for package: " + appId);
+        installAppOnDevice(deviceId, appId, instrumented, false);
     }
 
     /**
-     * Install the app wit the given Id on a device. The non-instrumented version of the App will be installed.
+     * Request the installation of the app with the given Id on a device. If instrumented is set to true, the
+     * instrumented version will be used if available.
+     *
+     * If waitForInstallation is set to true, this call blocks until the device reports the package as installed.
+     * It fails if the device reports the installation as failed or if it does not finish within 10 minutes.
+     *
+     * @param deviceId DeviceId of device. Can be found in "Details" dialog of an item in webmate device overview.
+     * @param appId Id of app to be installed. Can be found in App management of the webmate device overview.
+     * @param instrumented If true, the instrumented version of the app will be installed, if available.
+     * @param waitForInstallation If true, wait until the installation has finished.
+     */
+    public void installAppOnDevice(DeviceId deviceId, PackageId appId, Boolean instrumented, boolean waitForInstallation) throws InterruptedException {
+        Package p = session.packages.getPackage(appId);
+        PackageId installedPackageId;
+        UUID installationId;
+        if (instrumented) {
+            installedPackageId = p.getInstrumentedPackageId().get();
+            installationId = this.apiClient.writeAppInstallRequirement(
+                    deviceId,
+                    installedPackageId,
+                    p.getInstrumentedPackageType().or(p.getOrigPackageType())
+            );
+        } else {
+            installedPackageId = p.getOrigPackageId();
+            installationId = this.apiClient.writeAppInstallRequirement(deviceId, installedPackageId, p.getOrigPackageType());
+        }
+        if (waitForInstallation) {
+            this.apiClient.waitForInstalledPackage(deviceId, installedPackageId, installationId);
+        }
+    }
+
+    /**
+     * Request the installation of the app with the given Id on a device. The non-instrumented version of the App will
+     * be used.
      *
      * @param deviceId DeviceId of device. Can be found in "Details" dialog of an item in webmate device overview.
      * @param appId Id of app to be installed. Can be found in App management of the webmate device overview.

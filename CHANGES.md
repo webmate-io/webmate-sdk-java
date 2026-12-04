@@ -1,7 +1,22 @@
 # Changelog
-## [0.64] - 2025-09-11
+## [Unreleased]
 ### New Features
-- `BrowserSessionStateExtractionConfig` does now accept an optional list of `requestedFacts` that can be used to trigger analysis plugins ("fact agents)".
+- New overload `DeviceClient.installAppOnDevice(deviceId, appId, instrumented, waitForInstallation)` that can block until the device reports the app as installed (fails if the installation fails or does not finish within 10 minutes)
+- `BrowserSessionStateExtractionConfig` accepts an optional list of `requestedFacts` to trigger analysis plugins (fact agents).
+### Fixes
+- Support platforms without an OS version, such as `LINUX`, when reading Selenium sessions and parsing platform values.
+
+## [0.66] - 2026-09-09
+### New Features
+- `DeviceClient.requestDeviceByRequirements` accepts an optional `useDeployed` flag, passed through to the API as a query parameter
+
+## [0.65] - 2026-08-10
+### New Features
+- New method `packages.getPackagesForProject` that allows to query complete info for all packages of a given Project
+
+## [0.64] - 2026-02-11
+### Fixes
+- Fix UserID serialization issue
 
 ## [0.63] - 2025-07-29
 ### Fixes
